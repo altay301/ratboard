@@ -1,4 +1,4 @@
-# ratboard
+# rboard
 
 A floating, phone-style on-screen keyboard for KDE Plasma on Wayland, written in Rust.
 
