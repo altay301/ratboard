@@ -424,6 +424,116 @@ struct Kbd {
     buf_scale: i32,
 }
 
+fn layout_size(zoom: f32) -> (u32, u32) {
+    let w = BASE_W * zoom;
+    let h = (PAD * 2.0 + BAR_H + GAP + 4.0 * ROW_H + 3.0 * GAP) * zoom;
+    (w.round() as u32, h.round() as u32)
+}
+
+/// Clickable areas in logical coordinates
+fn layout_hits(rows: &[Row], zoom: f32) -> Vec<(Hit, [f32; 4])> {
+    let z = zoom;
+    let (w, _) = layout_size(zoom);
+    let w = w as f32;
+    let mut out = Vec::new();
+    let (pad, gap, bar, rh) = (PAD * z, GAP * z, BAR_H * z, ROW_H * z);
+    let b = bar;
+    out.push((Hit::Smaller, [pad, pad, b * 1.4, b]));
+    out.push((Hit::Bigger, [pad + b * 1.4 + gap, pad, b * 1.4, b]));
+    out.push((Hit::Close, [w - pad - b * 1.4, pad, b * 1.4, b]));
+    let dl = pad + 2.0 * (b * 1.4 + gap);
+    out.push((Hit::Drag, [dl, pad, w - pad - b * 1.4 - gap - dl, b]));
+
+    let unit = (w - 2.0 * pad - 9.0 * gap) / 10.0;
+    for (ri, (indent, row)) in rows.iter().enumerate() {
+        let y = pad + bar + gap + ri as f32 * (rh + gap);
+        let mut x = pad + indent * (unit + gap);
+        for (ki, k) in row.iter().enumerate() {
+            let kw = k.w * unit + (k.w - 1.0) * gap;
+            out.push((Hit::Key(ri, ki), [x, y, kw, rh]));
+            x += kw + gap;
+        }
+    }
+    out
+}
+
+fn label_of(k: &KeyDef, shift: ShiftState) -> String {
+    match k.act {
+        Act::Char(ch) if ch.is_ascii_lowercase() && shift != ShiftState::Off => ch.to_ascii_uppercase().to_string(),
+        Act::Shift if shift == ShiftState::Locked => "⇪".to_string(),
+        _ => k.label.to_string(),
+    }
+}
+
+/// Draws the keyboard at the given buffer scale.
+#[allow(clippy::too_many_arguments)]
+fn render(
+    rows: &[Row],
+    shift: ShiftState,
+    mods: &[Key],
+    zoom: f32,
+    fonts: &Fonts,
+    pressed: &[Hit],
+    dragging: bool,
+    scale: i32,
+) -> Option<Pixmap> {
+    let s = scale as f32;
+    let (lw, lh) = layout_size(zoom);
+    let (bw, bh) = (lw * scale as u32, lh * scale as u32);
+    let mut pm = Pixmap::new(bw, bh)?;
+    let z = zoom;
+
+    rounded(&mut pm, 0.0, 0.0, bw as f32, bh as f32, 12.0 * z * s, [0x20, 0x21, 0x24, 0xF2]);
+
+    for (hit, r) in layout_hits(rows, zoom) {
+        let [x, y, w, h] = r.map(|v| v * s);
+        let down = pressed.contains(&hit);
+        match hit {
+            Hit::Drag => {
+                let pw = 48.0 * z * s;
+                rounded(&mut pm, x + w / 2.0 - pw / 2.0, y + h / 2.0 - 2.5 * z * s, pw, 5.0 * z * s, 3.0 * z * s,
+                    if dragging { [0xA8, 0xC7, 0xFA, 0xFF] } else { [0x80, 0x86, 0x8B, 0xFF] });
+            }
+            Hit::Close | Hit::Smaller | Hit::Bigger => {
+                if down {
+                    rounded(&mut pm, x, y, w, h, 6.0 * z * s, [0x5F, 0x63, 0x68, 0xFF]);
+                }
+                let t = match hit {
+                    Hit::Close => "✕",
+                    Hit::Smaller => "−",
+                    _ => "+",
+                };
+                fonts.draw(&mut pm, t, x + w / 2.0, y + h / 2.0, h * 0.6, [0xBD, 0xC1, 0xC6]);
+            }
+            Hit::Key(ri, ki) => {
+                let k = &rows[ri].1[ki];
+                let active = match k.act {
+                    Act::Shift => shift != ShiftState::Off,
+                    Act::Mod(m) => mods.contains(&m),
+                    _ => false,
+                };
+                let bg = if down {
+                    [0x6F, 0x73, 0x78, 0xFF]
+                } else if active {
+                    [0xA8, 0xC7, 0xFA, 0xFF]
+                } else if k.special {
+                    [0x2E, 0x30, 0x33, 0xFF]
+                } else {
+                    [0x3C, 0x40, 0x43, 0xFF]
+                };
+                rounded(&mut pm, x, y, w, h, 7.0 * z * s, bg);
+                let label = label_of(k, shift);
+                let fg = if active && !down { [0x20, 0x21, 0x24] } else if label == "English" { [0x9A, 0xA0, 0xA6] } else { [0xE8, 0xEA, 0xED] };
+                let n = label.chars().count();
+                let px = if n == 1 { h * 0.46 } else if n <= 3 { h * 0.32 } else { h * 0.28 };
+                fonts.draw(&mut pm, &label, x + w / 2.0, y + h / 2.0, px, fg);
+            }
+        }
+    }
+
+    Some(pm)
+}
+
 fn config_path() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
@@ -433,9 +543,7 @@ fn config_path() -> std::path::PathBuf {
 
 impl Kbd {
     fn size(&self) -> (u32, u32) {
-        let w = BASE_W * self.zoom;
-        let h = (PAD * 2.0 + BAR_H + GAP + 4.0 * ROW_H + 3.0 * GAP) * self.zoom;
-        (w.round() as u32, h.round() as u32)
+        layout_size(self.zoom)
     }
 
     fn output_size(&self) -> Option<(i32, i32)> {
@@ -462,29 +570,7 @@ impl Kbd {
 
     /// Clickable areas in logical coordinates
     fn hits(&self) -> Vec<(Hit, [f32; 4])> {
-        let z = self.zoom;
-        let (w, _) = self.size();
-        let w = w as f32;
-        let mut out = Vec::new();
-        let (pad, gap, bar, rh) = (PAD * z, GAP * z, BAR_H * z, ROW_H * z);
-        let b = bar;
-        out.push((Hit::Smaller, [pad, pad, b * 1.4, b]));
-        out.push((Hit::Bigger, [pad + b * 1.4 + gap, pad, b * 1.4, b]));
-        out.push((Hit::Close, [w - pad - b * 1.4, pad, b * 1.4, b]));
-        let dl = pad + 2.0 * (b * 1.4 + gap);
-        out.push((Hit::Drag, [dl, pad, w - pad - b * 1.4 - gap - dl, b]));
-
-        let unit = (w - 2.0 * pad - 9.0 * gap) / 10.0;
-        for (ri, (indent, row)) in self.rows.iter().enumerate() {
-            let y = pad + bar + gap + ri as f32 * (rh + gap);
-            let mut x = pad + indent * (unit + gap);
-            for (ki, k) in row.iter().enumerate() {
-                let kw = k.w * unit + (k.w - 1.0) * gap;
-                out.push((Hit::Key(ri, ki), [x, y, kw, rh]));
-                x += kw + gap;
-            }
-        }
-        out
+        layout_hits(&self.rows, self.zoom)
     }
 
     fn hit_at(&self, p: (f64, f64)) -> Option<Hit> {
@@ -517,16 +603,6 @@ impl Kbd {
         }
         if c.shift {
             self.send(Key::KEY_LEFTSHIFT, 0);
-        }
-    }
-
-    fn label_of(&self, k: &KeyDef) -> String {
-        match k.act {
-            Act::Char(ch) if ch.is_ascii_lowercase() && self.shift != ShiftState::Off => {
-                ch.to_ascii_uppercase().to_string()
-            }
-            Act::Shift if self.shift == ShiftState::Locked => "⇪".to_string(),
-            _ => k.label.to_string(),
         }
     }
 
@@ -642,61 +718,19 @@ impl Kbd {
         if !self.configured {
             return;
         }
-        let s = self.buf_scale as f32;
-        let (lw, lh) = self.size();
-        let (bw, bh) = (lw * self.buf_scale as u32, lh * self.buf_scale as u32);
-        let Some(mut pm) = Pixmap::new(bw, bh) else { return };
-        let z = self.zoom;
-
-        rounded(&mut pm, 0.0, 0.0, bw as f32, bh as f32, 12.0 * z * s, [0x20, 0x21, 0x24, 0xF2]);
-
-        let pressed: Vec<Hit> = self.pressed.values().map(|p| p.hit).collect();
-        for (hit, r) in self.hits() {
-            let [x, y, w, h] = r.map(|v| v * s);
-            let down = pressed.contains(&hit);
-            match hit {
-                Hit::Drag => {
-                    let pw = 48.0 * z * s;
-                    rounded(&mut pm, x + w / 2.0 - pw / 2.0, y + h / 2.0 - 2.5 * z * s, pw, 5.0 * z * s, 3.0 * z * s,
-                        if self.drag.is_some() { [0xA8, 0xC7, 0xFA, 0xFF] } else { [0x80, 0x86, 0x8B, 0xFF] });
-                }
-                Hit::Close | Hit::Smaller | Hit::Bigger => {
-                    if down {
-                        rounded(&mut pm, x, y, w, h, 6.0 * z * s, [0x5F, 0x63, 0x68, 0xFF]);
-                    }
-                    let t = match hit {
-                        Hit::Close => "✕",
-                        Hit::Smaller => "−",
-                        _ => "+",
-                    };
-                    self.fonts.draw(&mut pm, t, x + w / 2.0, y + h / 2.0, h * 0.6, [0xBD, 0xC1, 0xC6]);
-                }
-                Hit::Key(ri, ki) => {
-                    let k = &self.rows[ri].1[ki];
-                    let active = match k.act {
-                        Act::Shift => self.shift != ShiftState::Off,
-                        Act::Mod(m) => self.mods.contains(&m),
-                        _ => false,
-                    };
-                    let bg = if down {
-                        [0x6F, 0x73, 0x78, 0xFF]
-                    } else if active {
-                        [0xA8, 0xC7, 0xFA, 0xFF]
-                    } else if k.special {
-                        [0x2E, 0x30, 0x33, 0xFF]
-                    } else {
-                        [0x3C, 0x40, 0x43, 0xFF]
-                    };
-                    rounded(&mut pm, x, y, w, h, 7.0 * z * s, bg);
-                    let label = self.label_of(k);
-                    let fg = if active && !down { [0x20, 0x21, 0x24] } else if label == "English" { [0x9A, 0xA0, 0xA6] } else { [0xE8, 0xEA, 0xED] };
-                    let n = label.chars().count();
-                    let px = if n == 1 { h * 0.46 } else if n <= 3 { h * 0.32 } else { h * 0.28 };
-                    self.fonts.draw(&mut pm, &label, x + w / 2.0, y + h / 2.0, px, fg);
-                }
-            }
-        }
-
+        let Some(pm) = render(
+            &self.rows,
+            self.shift,
+            &self.mods,
+            self.zoom,
+            &self.fonts,
+            &self.pressed.values().map(|p| p.hit).collect::<Vec<_>>(),
+            self.drag.is_some(),
+            self.buf_scale,
+        ) else {
+            return;
+        };
+        let (bw, bh) = (pm.width(), pm.height());
         let stride = bw as i32 * 4;
         let Ok((buffer, canvas)) =
             self.pool.create_buffer(bw as i32, bh as i32, stride, wl_shm::Format::Argb8888)
@@ -960,5 +994,21 @@ pub fn dump_map() {
                 }
             }
         }
+    }
+}
+
+/// `--screenshot <file.png>`: renders every page of the keyboard to PNG files,
+/// without touching the screen (used for the README).
+pub fn screenshot(path: &str) {
+    let fonts = Fonts::load();
+    let stem = path.strip_suffix(".png").unwrap_or(path);
+    for n in 0..3u8 {
+        let file = if n == 0 { format!("{stem}.png") } else { format!("{stem}-{n}.png") };
+        let pm = render(&page(n), ShiftState::Off, &[], 1.0, &fonts, &[], false, 2).expect("render");
+        pm.save_png(&file).unwrap_or_else(|e| {
+            eprintln!("ratboard: cannot write {file}: {e}");
+            std::process::exit(1);
+        });
+        println!("{file}");
     }
 }

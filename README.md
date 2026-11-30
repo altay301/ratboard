@@ -2,6 +2,8 @@
 
 A floating, phone-style on-screen keyboard for KDE Plasma on Wayland, written in Rust.
 
+![ratboard letters page](docs/keyboard.png)
+
 - **Phone-style English layout.** Letters on the main page, digits and common
   symbols on `?123`, the rest (plus Tab, Esc, arrows, Del, Alt, Home, End) on `=\<`.
 - **Floats anywhere.** Drag the handle at the top with a finger or the mouse;
@@ -17,6 +19,12 @@ A floating, phone-style on-screen keyboard for KDE Plasma on Wayland, written in
   like Plasma's own keyboard.
 - Shift: tap once for one capital letter, double-tap for caps lock.
   Ctrl and Alt are sticky: tap Ctrl, then `v` to paste.
+
+### Symbol pages
+
+| `?123` | `=\<` |
+| --- | --- |
+| ![digits and common symbols](docs/keyboard-1.png) | ![remaining symbols and editing keys](docs/keyboard-2.png) |
 
 ## Requirements
 
@@ -53,6 +61,7 @@ sudo udevadm control --reload && sudo udevadm trigger
 | `ratboard --auto` | Background mode used by KWin: shows the keyboard in tablet mode while a text field is focused |
 | `ratboard` | Shows the keyboard until you close it |
 | `ratboard --dump-map` | Prints the key combination sent for each character on the current layout |
+| `ratboard --screenshot docs/keyboard.png` | Renders all keyboard pages to PNG files (used for this README) |
 
 Settings are stored in `~/.config/ratboard.conf` (`left top size`).
 

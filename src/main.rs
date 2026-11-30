@@ -5,6 +5,7 @@
 //!   mode and a text field is focused, hides it otherwise.
 //! - `--ui`: the keyboard itself (spawned by `--auto`; exits when stdin closes).
 //! - `--dump-map`: print which key combination is sent for every character.
+//! - `--screenshot <file.png>`: render the keyboard pages to PNG files.
 //! - no arguments: show the keyboard until it is closed.
 
 mod ui;
@@ -15,7 +16,9 @@ use std::time::{Duration, Instant};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--dump-map") {
+    if let Some(i) = args.iter().position(|a| a == "--screenshot") {
+        ui::screenshot(args.get(i + 1).map(String::as_str).unwrap_or("ratboard.png"));
+    } else if args.iter().any(|a| a == "--dump-map") {
         ui::dump_map();
     } else if args.iter().any(|a| a == "--auto") {
         auto_mode();
